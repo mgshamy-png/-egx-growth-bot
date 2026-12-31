@@ -3,7 +3,7 @@ name: EGX Smart Trader Daily
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 7 * * 0-4"
+    - cron: "0 9,10,11 * * 0-4"
 
 jobs:
   scan-market:
