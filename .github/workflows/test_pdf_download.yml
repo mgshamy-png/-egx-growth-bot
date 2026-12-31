@@ -62,11 +62,11 @@ f title and len(title) > 10:
 if count >= 30:
         break
 
-print("TOTAL LINKS DISPLAYED:", count)
+              print("TOTAL LINKS DISPLAYED:", count)
               if "مركز الأخبار" not in r.text:
-                  print("Page loaded, but news content needs further inspection.")
+              print("Page loaded, but news content needs further inspection.")
               else:
-                  print("EGX NEWS SOURCE CONNECTED!")
+              print("EGX NEWS SOURCE CONNECTED!")
 
           except Exception as e:
               print("ERROR:", e)
