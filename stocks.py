@@ -1,0 +1,22 @@
+STOCKS = [
+    "COMI.CA",
+    "HRHO.CA",
+    "ETEL.CA",
+    "EFIH.CA",
+    "FWRY.CA",
+    "SWDY.CA",
+    "ABUK.CA",
+    "MFPC.CA",
+    "ORAS.CA",
+    "PHDC.CA",
+    "TMGH.CA",
+    "ISPH.CA",
+    "CLHO.CA",
+    "SKPC.CA",
+    "EGAL.CA",
+    "JUFO.CA",
+    "AUTO.CA",
+    "ORWE.CA",
+    "ADIB.CA",
+    "SAUD.CA"
+]
