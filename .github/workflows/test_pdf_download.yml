@@ -65,7 +65,7 @@ if count >= 30:
               print("TOTAL LINKS DISPLAYED:", count)
 if "مركز الأخبار" not in r.text:
               print("Page loaded, but news content needs further inspection.")
-              else:
+else:
               print("EGX NEWS SOURCE CONNECTED!")
 
           except Exception as e:
