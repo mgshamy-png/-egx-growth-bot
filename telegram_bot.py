@@ -46,6 +46,10 @@ def run_bot():
         message += f"Score: {stock['Score']}/100\n"
         message += f"Decision: {stock['Decision']}\n"
         message += f"Price: {stock['Close']}\n"
+        message += f"Volume This Hour: {stock['Volume']:,.0f}\n"
+        message += f"Previous Hour Volume: {stock['Previous Hour Volume']:,.0f}\n"
+        message += f"Volume Change: {stock['Volume Change %']}%\n"
+        message += f"Volume Status: {'INCREASED' if stock['Volume Increased'] else 'DECREASED'}\n"
         message += f"Signals: {stock['Signals']}\n\n"
 
     send_telegram_message(message)
