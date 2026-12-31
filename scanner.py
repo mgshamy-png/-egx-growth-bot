@@ -1,6 +1,7 @@
+import pandas as pd
+
 from data_fetcher import fetch_all_stocks
 from analysis import analyze_stock
-import pandas as pd
 
 
 def scan_market():
@@ -18,18 +19,20 @@ def scan_market():
         try:
             result = analyze_stock(data)
 
+            liquidity = (
+                data["Close"].tail(20)
+                * data["Volume"].tail(20)
+            ).mean()
+
             results.append({
                 "Symbol": symbol,
                 "Score": result["score"],
                 "Signals": ", ".join(result["signals"]),
                 "Decision": result["decision"],
                 "Volume": data["Volume"].iloc[-1],
-"Avg Volume": data["Volume"].tail(20).mean(),
-"Liquidity": (
-    data["Close"].tail(20) *
-    data["Volume"].tail(20)
-).mean(),
-"Close": data["Close"].iloc[-1]
+                "Avg Volume": data["Volume"].tail(20).mean(),
+                "Liquidity": round(float(liquidity), 2),
+                "Close": round(float(data["Close"].iloc[-1]), 2)
             })
 
             print(f"Analyzed: {symbol}")
@@ -39,22 +42,21 @@ def scan_market():
 
     if not results:
         print("No stocks analyzed successfully.")
-        return
+        return None
 
     df = pd.DataFrame(results)
 
     df = df.sort_values(
-    by=["Score", "Liquidity"],
-    ascending=[False, False]
-)
+        by=["Score", "Liquidity"],
+        ascending=[False, False]
+    )
 
     print("\nTOP 3 EGX OPPORTUNITIES")
     print("============================")
-
     print(df.head(3).to_string(index=False))
 
     return df
 
 
-if __name__ == "__main__":
+if name == "main":
     scan_market()
