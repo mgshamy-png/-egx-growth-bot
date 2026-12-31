@@ -40,26 +40,26 @@ jobs:
               print("News Center:", "مركز الأخبار" in r.text)
 
               r.raise_for_status()
-soup = BeautifulSoup(r.text, "html.parser")
+              soup = BeautifulSoup(r.text, "html.parser")
 
-print("\n===== EGX NEWS LINKS =====")
+              print("\n===== EGX NEWS LINKS =====")
 
-links = soup.find_all("a", href=True)
+              links = soup.find_all("a", href=True)
 
-count = 0
+              count = 0
 
 for link in links:
-    title = " ".join(link.get_text(" ", strip=True).split())
-    href = urljoin(url, link["href"])
+              title = " ".join(link.get_text(" ", strip=True).split())
+               href = urljoin(url, link["href"])
 
-    if title and len(title) > 10:
-        print("TITLE:", title)
-        print("LINK:", href)
-        print("-" * 40)
+f title and len(title) > 10:
+               print("TITLE:", title)
+               print("LINK:", href)
+               print("-" * 40)
 
-        count += 1
+              count += 1
 
-    if count >= 30:
+if count >= 30:
         break
 
 print("TOTAL LINKS DISPLAYED:", count)
