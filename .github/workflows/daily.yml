@@ -25,7 +25,7 @@ jobs:
 
       - name: Run EGX Smart Trader
         env:
-  TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-  EGX_API_KEY: ${{ secrets.EGX_API_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          EGX_API_KEY: ${{ secrets.EGX_API_KEY }}
         run: python telegram_bot.py

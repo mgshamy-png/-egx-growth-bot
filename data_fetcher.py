@@ -9,8 +9,8 @@ def fetch_stock_data(symbol):
     try:
         data = yf.download(
             symbol,
-            period="1y",
-            interval="1d",
+            period="60d",
+            interval="1h",
             progress=False,
             auto_adjust=True,
             threads=False
@@ -24,7 +24,8 @@ def fetch_stock_data(symbol):
             data.columns = data.columns.get_level_values(0)
 
         data = data.reset_index()
-
+        if "Date" not in data.columns and "Datetime" in data.columns:
+            data = data.rename(columns={"Datetime": "Date"})
         required = [
             "Date", "Open", "High",
             "Low", "Close", "Volume"
