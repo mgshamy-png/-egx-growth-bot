@@ -1,54 +1,55 @@
-import pandas as pd
-
 from data_fetcher import fetch_all_stocks
 from analysis import analyze_stock
+import pandas as pd
 
 
 def scan_market():
 
-    print("Starting EGX Smart Trader...")
-    print("Downloading stock data...")
+    print("\nEGX SMART TRADER")
+    print("============================")
+    print("Scanning EGX stocks...")
 
-    stock_data = fetch_all_stocks()
+    market_data = fetch_all_stocks()
 
     results = []
 
-    for symbol, data in stock_data.items():
+    for symbol, data in market_data.items():
 
         try:
-            print(f"Analyzing {symbol}...")
-
-            analysis = analyze_stock(data)
-
-            liquidity = (
-                data["Close"].tail(20)
-                * data["Volume"].tail(20)
-            ).mean()
+            result = analyze_stock(data)
 
             results.append({
                 "Symbol": symbol,
-                "Score": analysis["score"],
-                "Decision": analysis["decision"],
-                "Signals": ", ".join(analysis["signals"]),
-                "Liquidity": round(liquidity, 2),
-                "Close": round(float(data["Close"].iloc[-1]), 2)
+                "Score": result["score"],
+                "Signals": ", ".join(result["signals"]),
+                "Decision": result["decision"],
+                "Volume": data["Volume"].iloc[-1],
+"Avg Volume": data["Volume"].tail(20).mean(),
+"Liquidity": (
+    data["Close"].tail(20) *
+    data["Volume"].tail(20)
+).mean(),
+"Close": data["Close"].iloc[-1]
             })
 
-        except Exception as error:
-            print(f"Analysis error {symbol}: {error}")
+            print(f"Analyzed: {symbol}")
+
+        except Exception as e:
+            print(f"Analysis Error {symbol}: {e}")
 
     if not results:
-        print("No stocks analyzed.")
-        return None
+        print("No stocks analyzed successfully.")
+        return
 
     df = pd.DataFrame(results)
 
     df = df.sort_values(
-        by=["Score", "Liquidity"],
-        ascending=[False, False]
-    )
+    by=["Score", "Liquidity"],
+    ascending=[False, False]
+)
 
-    print("\n========== TOP 3 STOCKS ==========")
+    print("\nTOP 3 EGX OPPORTUNITIES")
+    print("============================")
 
     print(df.head(3).to_string(index=False))
 

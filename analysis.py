@@ -1,137 +1,119 @@
 import pandas as pd
-import numpy as np
+import ta
+from divergence import detect_bullish_divergence
 
 
 def analyze_stock(data):
+    data["RSI"] = ta.momentum.RSIIndicator(
+        data["Close"], window=14
+    ).rsi()
 
-    data = data.copy()
+    macd = ta.trend.MACD(data["Close"])
+    data["MACD"] = macd.macd()
+    data["MACD_Signal"] = macd.macd_signal()
 
-    # RSI
-    delta = data["Close"].diff()
-    gain = delta.clip(lower=0)
-    loss = -delta.clip(upper=0)
-
-    avg_gain = gain.ewm(alpha=1/14, adjust=False).mean()
-    avg_loss = loss.ewm(alpha=1/14, adjust=False).mean()
-
-    rs = avg_gain / avg_loss.replace(0, np.nan)
-    data["RSI"] = 100 - (100 / (1 + rs))
-
-    # Stochastic
-    low14 = data["Low"].rolling(14).min()
-    high14 = data["High"].rolling(14).max()
-
-    data["Stoch"] = (
-        (data["Close"] - low14) /
-        (high14 - low14).replace(0, np.nan)
-    ) * 100
-
-    data["Stoch_Signal"] = data["Stoch"].rolling(3).mean()
-
-    # MACD
-    ema12 = data["Close"].ewm(span=12, adjust=False).mean()
-    ema26 = data["Close"].ewm(span=26, adjust=False).mean()
-
-    data["MACD"] = ema12 - ema26
-    data["MACD_Signal"] = data["MACD"].ewm(
-        span=9, adjust=False
-    ).mean()
-
-    # ADX
-    high = data["High"]
-    low = data["Low"]
-    close = data["Close"]
-
-    plus_dm = high.diff()
-    minus_dm = -low.diff()
-
-    plus_dm = plus_dm.where(
-        (plus_dm > minus_dm) & (plus_dm > 0), 0
-    )
-    minus_dm = minus_dm.where(
-        (minus_dm > plus_dm) & (minus_dm > 0), 0
+    stoch = ta.momentum.StochasticOscillator(
+        data["High"], data["Low"], data["Close"]
     )
 
-    tr = pd.concat([
-        high - low,
-        (high - close.shift()).abs(),
-        (low - close.shift()).abs()
-    ], axis=1).max(axis=1)
+    data["Stoch"] = stoch.stoch()
+    data["Stoch_Signal"] = stoch.stoch_signal()
+    data["ADX"] = ta.trend.ADXIndicator(
+        data["High"], data["Low"], data["Close"]
+    ).adx()
 
-    atr = tr.ewm(alpha=1/14, adjust=False).mean()
+    bullish_divergence = detect_bullish_divergence(data)
+    print("RSI Positive Divergence:", bullish_divergence)
 
-    plus_di = 100 * plus_dm.ewm(
-        alpha=1/14, adjust=False
-    ).mean() / atr
-
-    minus_di = 100 * minus_dm.ewm(
-        alpha=1/14, adjust=False
-    ).mean() / atr
-
-    dx = 100 * (plus_di - minus_di).abs() / (
-        plus_di + minus_di
-    ).replace(0, np.nan)
-
-    data["ADX"] = dx.ewm(
-        alpha=1/14, adjust=False
-    ).mean()
-
-    # Latest values
     last = data.iloc[-1]
     previous = data.iloc[-2]
 
+    rsi_turn_up = (
+        data["RSI"].iloc[-15:-1].min() < 30
+        and last["RSI"] > previous["RSI"]
+    )
+    stoch_bullish_cross = (
+        previous["Stoch"] <= previous["Stoch_Signal"]
+        and last["Stoch"] > last["Stoch_Signal"]
+    )
+    print("Previous Stoch:", previous["Stoch"])
+    print("Previous Signal:", previous["Stoch_Signal"])
+    print("Current Stoch:", last["Stoch"])
+    print("Current Signal:", last["Stoch_Signal"])
+    print("Bullish Cross:", stoch_bullish_cross)
+
+    previous2 = data.iloc[-3]
+
+    stoch_50_reversal = (
+    previous["Stoch"] <= previous["Stoch_Signal"]
+    and last["Stoch"] > last["Stoch_Signal"]
+    and 45 <= last["Stoch"] <= 55
+    and previous["Stoch"] < 50
+    and last["Stoch"] > previous["Stoch"]
+)
+    print("K before:", previous2["Stoch"])
+    print("D before:", previous2["Stoch_Signal"])
+
+    print("K previous:", previous["Stoch"])
+    print("D previous:", previous["Stoch_Signal"])
+
+    print("K current:", last["Stoch"])
+    print("D current:", last["Stoch_Signal"])
+
+    print("50 Reversal:", stoch_50_reversal)
+    print("Previous RSI:", previous["RSI"])
+    print("Current RSI:", last["RSI"])
+    print("RSI Turning Up:", rsi_turn_up)
+    print("Lowest RSI in last 14 sessions:", data["RSI"].iloc[-15:-1].min())
     score = 0
     signals = []
-
-    # RSI Turning Up
-    rsi_turning_up = last["RSI"] > previous["RSI"]
-
-    if rsi_turning_up:
+    if bullish_divergence:
+        score += 25
+        signals.append("RSI Positive Divergence")
+    if rsi_turn_up:
         score += 20
         signals.append("RSI Turning Up")
+    if stoch_bullish_cross:
+        score += 20
+        signals.append("Stochastic Bullish Cross")
+    if stoch_50_reversal:
+        score += 30
+        signals.append("Stochastic 50 Reversal")
+        print("Stoch 2 sessions ago:", previous2["Stoch"])
 
-    # RSI Oversold
+    print("Previous Stoch:", previous["Stoch"])
+    print("Current Stoch:", last["Stoch"])
+    print("Stochastic 50 Reversal:", stoch_50_reversal)
+
     if last["RSI"] < 30:
         score += 20
         signals.append("RSI Oversold")
 
-    # Stochastic Bullish Cross
-    bullish_cross = (
-        previous["Stoch"] <= previous["Stoch_Signal"]
-        and last["Stoch"] > last["Stoch_Signal"]
-    )
-
-    if bullish_cross:
-        score += 20
-        signals.append("Stochastic Bullish Cross")
-
-    # Stochastic 50 Reversal
-    stoch_50_reversal = (
-        previous["Stoch"] <= previous["Stoch_Signal"]
-        and last["Stoch"] > last["Stoch_Signal"]
-        and 45 <= last["Stoch"] <= 55
-        and previous["Stoch"] < 50
-        and last["Stoch"] > previous["Stoch"]
-    )
-
-    if stoch_50_reversal:
-        score += 30
-        signals.append("Stochastic 50 Reversal")
-
-    # MACD Positive
     if last["MACD"] > last["MACD_Signal"]:
         score += 25
         signals.append("MACD Positive")
 
-    # Strong Trend
-    if last["ADX"] > 20 and plus_di.iloc[-1] > minus_di.iloc[-1]:
+    if last["Stoch"] < 20:
+        score += 20
+        signals.append("Stochastic Oversold")
+
+    if last["ADX"] > 25:
         score += 15
         signals.append("Strong Trend")
 
-    final_score = round((score / 130) * 100)
-    final_score = min(final_score, 100)
+    max_score = 175
 
-    decision = "BUY WATCH" if final_score >= 60 else "WAIT"
+    final_score = round((score / max_score) * 100)
+
+    print("Score:", final_score, "/ 100")
+    print("Signals:", signals)
+
+    if final_score >= 60:
+        decision = "BUY WATCH"
+    else:
+        decision = "WAIT"
+
+    print(decision)
 
     return {
         "score": final_score,
