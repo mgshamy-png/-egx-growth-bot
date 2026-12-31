@@ -68,7 +68,7 @@ if "مركز الأخبار" not in r.text:
 else:
               print("EGX NEWS SOURCE CONNECTED!")
 
-          except Exception as e:
+except Exception as e:
               print("ERROR:", e)
               raise
           PY
