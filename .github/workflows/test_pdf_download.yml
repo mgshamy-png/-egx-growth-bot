@@ -1,0 +1,48 @@
+name: Test EGX PDF Download
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test-download:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install requests
+        run: pip install requests
+
+      - name: Test PDF download
+        run: |
+          python - <<'PY'
+          import requests
+          import sys
+
+          url = "https://www.egx.com.eg/get_pdf.aspx?ID=56441&Lang=ARB"
+
+          headers = {
+              "User-Agent": "Mozilla/5.0",
+              "Referer": "https://www.egx.com.eg/ar/Disclosure_Reports.aspx"
+          }
+
+          try:
+              response = requests.get(url, headers=headers, timeout=60)
+
+              print("Status:", response.status_code)
+              print("Content-Type:", response.headers.get("Content-Type"))
+              print("File size:", len(response.content), "bytes")
+              print("Is PDF:", response.content[:4] == b"%PDF")
+
+              if response.status_code != 200 or not response.content.startswith(b"%PDF"):
+                  sys.exit("PDF download failed")
+
+              print("PDF downloaded successfully!")
+
+          except Exception as error:
+              print("Download error:", error)
+              sys.exit(1)
+          PY
