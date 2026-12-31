@@ -47,5 +47,5 @@ def scan_market():
     return df
 
 
-if name == "main":
+if _name_== "_main_":
     scan_market()
