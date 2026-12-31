@@ -51,5 +51,5 @@ def run_bot():
     send_telegram_message(message)
 
 
-if name == "main":
+if __name__ == "__main__":
     run_bot()
