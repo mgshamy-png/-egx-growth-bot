@@ -1,0 +1,37 @@
+
+name: EGX RSI 4H Scanner
+
+on:
+  schedule:
+    - cron: "0 11,12 * * 0-4"
+  workflow_dispatch:
+
+jobs:
+  rsi-scan:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run RSI Telegram Scanner
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          CAIRO_HOUR=$(TZ=Africa/Cairo date +%H)
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || [ "$CAIRO_HOUR" = "14" ]; then
+            python rsi_telegram.py
+          else
+            echo "Not 2 PM Cairo. Skipping."
+          fi
