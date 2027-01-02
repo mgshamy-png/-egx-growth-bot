@@ -1,0 +1,80 @@
+
+name: Test New EGX News Source
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test-news:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install requests
+        run: pip install requests beautifulsoup4
+
+      - name: Test EGX News Center
+        run: |
+          python - <<'PY'
+          import requests
+          from bs4 import BeautifulSoup
+          from urllib.parse import urljoin
+
+          url = "https://beta.egx.com.eg/ar/media-center?tab=disclosures"
+
+          headers = {
+              "User-Agent": "Mozilla/5.0"
+          }
+
+          try:
+              r = requests.get(
+                  url,
+                  headers=headers,
+                  timeout=60
+              )
+
+              print("Status:", r.status_code)
+              print("Content Type:", r.headers.get("Content-Type"))
+              print("Page Size:", len(r.content))
+              print("News Center:", "EGX")
+
+              r.raise_for_status()
+
+              soup = BeautifulSoup(r.text, "html.parser")
+
+              print("\n===== EGX NEWS LINKS =====")
+
+              links = soup.find_all("a", href=True)
+              count = 0
+
+              for link in links:
+                  title = " ".join(
+                      link.get_text(" ", strip=True).split()
+                  )
+                  href = urljoin(url, link["href"])
+
+                  if title and len(title) > 10:
+                      print("TITLE:", title)
+                      print("LINK:", href)
+                      print("-" * 40)
+
+                      count += 1
+
+                  if count >= 30:
+                      break
+
+              print("TOTAL LINKS DISPLAYED:", count)
+
+              if count == 0:
+                  print("Page loaded, but no news links were found.")
+              else:
+                  print("EGX NEWS SOURCE CONNECTED")
+
+          except Exception as e:
+              print("ERROR:", e)
+              raise
+          PY
