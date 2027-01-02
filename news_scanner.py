@@ -1,11 +1,15 @@
-
+import json
+import re
 import requests
 from bs4 import BeautifulSoup
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-# EGX Smart Trader - News Scanner
+# EGX Smart Trader - Daily News Scanner
+# Keeps only items with a publication date matching today's Cairo date.
+
+CAIRO = ZoneInfo("Africa/Cairo")
 
 SOURCES = {
     "EGX": "https://beta.egx.com.eg/ar/media-center?tab=disclosures",
@@ -13,355 +17,368 @@ SOURCES = {
 }
 
 POSITIVE_KEYWORDS = [
-    "زيادة رأس المال", "اكتتاب", "حق اكتتاب",
-    "استحواذ", "عقد جديد", "توزيعات",
-    "أرباح", "نمو الأرباح", "موافقة",
-    "توسع", "زيادة المبيعات", "ترسية"
+    "زيادة رأس المال", "اكتتاب", "حق اكتتاب", "استحواذ", "عقد جديد",
+    "توزيعات", "أرباح", "نمو الأرباح", "موافقة", "توسع",
+    "زيادة المبيعات", "ترسية", "capital increase", "dividend",
+    "profit growth", "new contract", "acquisition", "expansion",
+    "approval", "awarded", "revenue growth",
 ]
-
 NEGATIVE_KEYWORDS = [
-    "خسائر", "إيقاف", "شطب", "غرامة",
-    "دعوى قضائية", "تراجع الأرباح",
-    "إلغاء", "تعثر", "تصفية",
-    "انخفاض المبيعات"
+    "خسائر", "إيقاف", "شطب", "غرامة", "دعوى قضائية",
+    "تراجع الأرباح", "إلغاء", "تعثر", "تصفية", "انخفاض المبيعات",
+    "loss", "decline", "decrease", "cancellation", "suspension",
+    "fine", "bankruptcy", "default", "investigation",
+]
+MIXED_KEYWORDS = [
+    "تخفيض رأس المال", "إعادة هيكلة", "تغيير مجلس الإدارة",
+    "restructuring", "capital reduction", "management change",
 ]
 
-MIXED_KEYWORDS = [
-    "تخفيض رأس المال", "إعادة هيكلة",
-    "تغيير مجلس الإدارة"
+EXCLUDED_TITLE_PARTS = [
+    "بوابة التشريعات", "بوابة تشريعات", "الخدمات الالكترونية",
+    "الخدمات الإلكترونية", "المركز الاعلامى", "المركز الإعلامي",
+    "أخبار الشركات الأعضاء", "CORBEH", "عن البورصة",
 ]
+DATE_META_KEYS = (
+    "article:published_time", "datePublished", "date", "pubdate",
+    "publishdate", "DC.date", "DC.date.issued",
+)
+DATE_TEXT_RE = re.compile(
+    r"(?<!\d)(20\d{2}[-/]\d{1,2}[-/]\d{1,2}|"
+    r"\d{1,2}[-/.]\d{1,2}[-/.]20\d{2})(?!\d)"
+)
 
 
 def fetch_page(url):
     headers = {
-        "User-Agent": "Mozilla/5.0"
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 Chrome/120 Safari/537.36"
+        ),
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
     }
-
     try:
-        response = requests.get(
-            url,
-            headers=headers,
-            timeout=20
-        )
+        response = requests.get(url, headers=headers, timeout=25)
         response.raise_for_status()
-        response.encoding = response.apparent_encoding
+        response.encoding = response.apparent_encoding or response.encoding
         return response.text
-
-    except requests.RequestException as e:
-        print(f"Source error: {url} - {e}")
+    except requests.RequestException as exc:
+        print(f"Source error: {url} - {exc}")
         return None
 
 
-def classify_news(title):
-    text = title.lower()
-
-    positive_keywords = [
-        "زيادة رأس المال", "زيادة الأرباح", "نمو الأرباح",
-        "توزيعات", "توزيع نقدي", "عقد جديد",
-        "مشروع جديد", "ترسية", "فوز بمناقصة",
-        "استحواذ", "توسع", "زيادة المبيعات",
-        "موافقة على زيادة رأس المال",
-        "ارتفاع الإيرادات",
-        "capital increase", "dividend", "profit growth",
-        "new contract", "acquisition", "expansion",
-        "approval", "awarded", "revenue growth",
-        "preliminary approval", "licensing approval"
-    ]
-
-    negative_keywords = [
-        "خسائر", "تراجع الأرباح", "انخفاض الإيرادات",
-        "إلغاء", "إيقاف", "غرامة", "تعثر",
-        "تصفية", "إفلاس", "انخفاض المبيعات",
-        "تراجع الإيرادات", "إلغاء عقد",
-        "loss", "decline", "decrease",
-        "cancellation", "suspension", "fine",
-        "bankruptcy", "default", "investigation"
-    ]
-
-    mixed_keywords = [
-        "إعادة هيكلة", "تخفيض رأس المال",
-        "تغيير مجلس الإدارة", "restructuring",
-        "capital reduction", "management change"
-    ]
-
-    positive = sum(word in text for word in positive_keywords)
-    negative = sum(word in text for word in negative_keywords)
-    mixed = any(word in text for word in mixed_keywords)
-
-    if mixed or (positive and negative):
-        return "MIXED"
-
-    if positive > 0:
-        return "POTENTIALLY POSITIVE"
-
-    if negative > 0:
-        return "POTENTIALLY NEGATIVE"
-
-    return "NEEDS REVIEW"
-def get_publish_date(article_url):
-    import json
-    import re
-
-    html = fetch_page(article_url)
-    if not html:
+def parse_date(value):
+    if not value:
         return None
+    value = str(value).strip()
+    # ISO timestamps, including UTC offsets.
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=CAIRO)
+        return dt.astimezone(CAIRO).date()
+    except ValueError:
+        pass
 
-    soup = BeautifulSoup(html, "html.parser")
-
-    def parse_date(value):
-        if not value:
-            return None
-
-        value = str(value).strip()
-
+    formats = (
+        "%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y",
+        "%d-%m-%Y", "%d.%m.%Y", "%Y-%m-%d %H:%M:%S",
+    )
+    for fmt in formats:
         try:
-            published = datetime.fromisoformat(
-                value.replace("Z", "+00:00")
-            )
-
-            if published.tzinfo:
-                published = published.astimezone(
-                    ZoneInfo("Africa/Cairo")
-                )
-
-            return published.date()
-
+            return datetime.strptime(value[:19], fmt).date()
         except ValueError:
-            pass
+            continue
+    return None
 
-        formats = [
-            "%Y-%m-%d",
-            "%Y-%m-%d %H:%M:%S",
-            "%d/%m/%Y",
-            "%d-%m-%Y",
-            "%Y/%m/%d",
-            "%d.%m.%Y",
-        ]
 
-        for fmt in formats:
-            try:
-                return datetime.strptime(
-                    value[:19], fmt
-                ).date()
-            except ValueError:
-                continue
+def dates_from_json(data):
+    found = []
+    keys = ("datePublished", "dateCreated", "uploadDate")
+    if isinstance(data, dict):
+        for key in keys:
+            parsed = parse_date(data.get(key))
+            if parsed:
+                found.append(parsed)
+        for value in data.values():
+            found.extend(dates_from_json(value))
+    elif isinstance(data, list):
+        for item in data:
+            found.extend(dates_from_json(item))
+    return found
 
-        return None
 
-    # 1. Check common metadata
-    meta_names = [
-        "article:published_time",
-        "datePublished",
-        "date",
-        "pubdate",
-        "publishdate",
-        "DC.date",
-        "DC.date.issued",
-    ]
-
-    for name in meta_names:
+def extract_date_from_soup(soup):
+    # Prefer explicit publication metadata.
+    for key in DATE_META_KEYS:
         tag = (
-            soup.find("meta", property=name)
-            or soup.find("meta", attrs={"name": name})
-            or soup.find("meta", itemprop=name)
+            soup.find("meta", property=key)
+            or soup.find("meta", attrs={"name": key})
+            or soup.find("meta", itemprop=key)
         )
-
         if tag:
-            result = parse_date(tag.get("content"))
-            if result:
-                return result
+            parsed = parse_date(tag.get("content"))
+            if parsed:
+                return parsed
 
-    # 2. Check JSON-LD structured data
-    for script in soup.find_all(
-        "script", type="application/ld+json"
-    ):
+    for tag in soup.find_all("time"):
+        parsed = parse_date(tag.get("datetime"))
+        if parsed:
+            return parsed
+        parsed = parse_date(tag.get_text(" ", strip=True))
+        if parsed:
+            return parsed
+
+    # Structured data.
+    for script in soup.find_all("script", type="application/ld+json"):
         try:
             data = json.loads(script.string or script.get_text())
         except (ValueError, TypeError):
             continue
+        dates = dates_from_json(data)
+        if dates:
+            return dates[0]
 
-        def find_dates(obj):
-            if isinstance(obj, dict):
-                for key in [
-                    "datePublished",
-                    "dateCreated",
-                    "uploadDate",
-                ]:
-                    result = parse_date(obj.get(key))
-                    if result:
-                        return result
+    # Visible date text on article/list cards.
+    for node in soup.select(
+        ".entry-date, .post-date, .published, .date, "
+        ".news-date, .elementor-post-date, [class*='date']"
+    ):
+        parsed = parse_date(node.get_text(" ", strip=True))
+        if parsed:
+            return parsed
 
-                for value in obj.values():
-                    result = find_dates(value)
-                    if result:
-                        return result
+    return None
 
-            elif isinstance(obj, list):
-                for item in obj:
-                    result = find_dates(item)
-                    if result:
-                        return result
 
-            return None
+def extract_article_text(soup):
+    # Remove navigation, scripts, styles, and repeated page furniture.
+    for node in soup.select(
+        "script, style, noscript, nav, header, footer, aside, "
+        ".navigation, .breadcrumb, .sidebar, .share, .related-posts"
+    ):
+        node.decompose()
 
-        result = find_dates(data)
-        if result:
-            return result
-def scan_source(source_name, url):
-    html = fetch_page(url)
+    candidates = soup.select(
+        "article, .entry-content, .post-content, .news-content, "
+        ".article-content, .elementor-widget-theme-post-content, main"
+    )
+    best_text = ""
+    for node in candidates:
+        text = "\n".join(
+            line.strip() for line in node.stripped_strings if line.strip()
+        )
+        if len(text) > len(best_text):
+            best_text = text
 
+    if not best_text:
+        body = soup.body or soup
+        best_text = "\n".join(
+            line.strip() for line in body.stripped_strings if line.strip()
+        )
+
+    # Remove very short page furniture and collapse duplicate whitespace.
+    lines = [line for line in best_text.splitlines() if len(line) > 2]
+    return "\n".join(lines).strip()
+
+
+def classify_news(text):
+    text = (text or "").lower()
+    positive = sum(word in text for word in POSITIVE_KEYWORDS)
+    negative = sum(word in text for word in NEGATIVE_KEYWORDS)
+    mixed = any(word in text for word in MIXED_KEYWORDS)
+
+    if mixed or (positive and negative):
+        return "MIXED"
+    if positive:
+        return "POTENTIALLY POSITIVE"
+    if negative:
+        return "POTENTIALLY NEGATIVE"
+    return "NEEDS REVIEW"
+
+
+def normalize_url(base_url, href):
+    if not href:
+        return None
+    absolute = urljoin(base_url, href.strip())
+    parsed = urlparse(absolute)
+    if parsed.scheme not in ("http", "https"):
+        return None
+    if not parsed.netloc:
+        return None
+    # Ignore anchors and common non-article assets.
+    if parsed.path.lower().endswith(
+        (".jpg", ".jpeg", ".png", ".gif", ".pdf", ".zip", ".doc", ".docx")
+    ):
+        return None
+    return absolute.split("#", 1)[0]
+
+
+def get_card_date(link):
+    # Dates are often printed beside the title in the listing card,
+    # not on the article page. Inspect only the link's nearby card.
+    for parent in list(link.parents)[:5]:
+        text = parent.get_text(" ", strip=True)
+        if len(text) > 1800:
+            continue
+        for time_tag in parent.find_all("time"):
+            parsed = parse_date(time_tag.get("datetime"))
+            if parsed:
+                return parsed
+            parsed = parse_date(time_tag.get_text(" ", strip=True))
+            if parsed:
+                return parsed
+        match = DATE_TEXT_RE.search(text)
+        if match:
+            parsed = parse_date(match.group(0))
+            if parsed:
+                return parsed
+    return None
+
+
+def collect_candidates(source_name, source_url, soup):
+    candidates = []
+    seen = set()
+
+    for link in soup.find_all("a", href=True):
+        title = " ".join(link.get_text(" ", strip=True).split())
+        if len(title) < 12:
+            continue
+        if any(word in title for word in EXCLUDED_TITLE_PARTS):
+            continue
+
+        article_url = normalize_url(source_url, link["href"])
+        if not article_url:
+            continue
+        if article_url.rstrip("/") == source_url.rstrip("/"):
+            continue
+        if article_url in seen:
+            continue
+        if urlparse(article_url).netloc != urlparse(source_url).netloc:
+            continue
+
+        seen.add(article_url)
+        candidates.append({
+            "source": source_name,
+            "title": title,
+            "url": article_url,
+            "card_date": get_card_date(link),
+        })
+
+    return candidates
+
+
+def scan_source(source_name, source_url):
+    html = fetch_page(source_url)
     if not html:
         print(f"WARNING: Could not fetch {source_name}")
         return None
 
-    soup = BeautifulSoup(html, "html.parser")
+    listing_soup = BeautifulSoup(html, "html.parser")
+    candidates = collect_candidates(source_name, source_url, listing_soup)
+    today = datetime.now(CAIRO).date()
     results = []
 
-    today = datetime.now(
-        ZoneInfo("Africa/Cairo")
-    ).date()
-
-    excluded_words = [
-        "بوابة التشريعات",
-        "بوابة تشريعات",
-        "الخدمات الالكترونية",
-        "الخدمات الإلكترونية",
-        "المركز الاعلامى",
-        "المركز الإعلامي",
-        "أخبار الشركات الأعضاء",
-        "CORBEH",
-        "عن البورصة",
-    ]
-
-    seen_urls = set()
-
-    for link in soup.find_all("a", href=True):
-
-        title = " ".join(
-            link.get_text(" ", strip=True).split()
+    for item in candidates:
+        article_html = fetch_page(item["url"])
+        article_soup = (
+            BeautifulSoup(article_html, "html.parser") if article_html else None
         )
 
-        if len(title) < 25:
+        article_date = extract_date_from_soup(article_soup) if article_soup else None
+        publish_date = article_date or item["card_date"]
+
+        print(
+            f"DEBUG: {source_name} | {item['title'][:90]} | "
+            f"article_date={article_date} | card_date={item['card_date']}"
+        )
+
+        # Strict same-day filter. Unknown dates are excluded.
+        if publish_date is None or publish_date != today:
             continue
 
-        if any(word in title for word in excluded_words):
-            continue
-
-        article_url = urljoin(url, link["href"])
-
-        if not article_url.startswith("https://"):
-            continue
-
-        if article_url.rstrip("/") == url.rstrip("/"):
-            continue
-
-        if article_url in seen_urls:
-            continue
-
-        seen_urls.add(article_url)
-
-        publish_date = get_publish_date(article_url)
-        print("DEBUG:", title, publish_date)
-
-        if publish_date is None:
-            continue
-
-        if publish_date != today:
-            continue
-
-        category = classify_news(title)
+        article_text = extract_article_text(article_soup) if article_soup else ""
+        if not article_text:
+            # Keep the item only if the listing itself has a meaningful summary.
+            article_text = item["title"]
 
         results.append({
             "source": source_name,
-            "title": title,
-            "url": article_url,
-            "category": category,
-            "date": publish_date.strftime("%Y-%m-%d")
+            "title": item["title"],
+            "content": article_text,
+            "category": classify_news(item["title"] + " " + article_text),
+            "date": publish_date.strftime("%Y-%m-%d"),
+            "url": item["url"],
         })
 
     return results
+
+
 def scan_news():
     all_news = []
     failed_sources = []
 
-    for source_name, url in SOURCES.items():
-
+    for source_name, source_url in SOURCES.items():
         print(f"Scanning {source_name}...")
-
-        news = scan_source(source_name, url)
-
+        news = scan_source(source_name, source_url)
         if news is None:
             failed_sources.append(source_name)
             print(f"FAILED: {source_name}")
             continue
 
         all_news.extend(news)
+        print(f"Found {len(news)} items from {source_name}")
 
-        print(f"Found {len(news)} items")
+    # Deduplicate by normalized title.
+    unique = {}
+    for item in all_news:
+        key = re.sub(r"\W+", "", item["title"].lower())
+        unique.setdefault(key, item)
 
-    return all_news, failed_sources
+    return list(unique.values()), failed_sources
+
 
 def print_report(news, failed_sources=None):
+    now = datetime.now(CAIRO)
+    today = now.date()
 
-    now = datetime.now(
-        ZoneInfo("Africa/Cairo")
-    )
-
-    print("\n" + "=" * 55)
+    print("\n" + "=" * 65)
     print("EGX SMART TRADER - DAILY NEWS REPORT")
-    print(now.strftime("%Y-%m-%d %H:%M"))
-    print("=" * 55)
-
-    if not news:
-        print("No news published today.")
+    print(f"Report time (Cairo): {now:%Y-%m-%d %H:%M}")
+    print(f"Publication date filter: {today:%Y-%m-%d}")
+    print("=" * 65)
 
     if failed_sources:
-        print("\nFailed sources:")
-        for source_name in failed_sources:
-            print(f"- {source_name}")
-
-    if failed_sources:
-        print("\nWARNING: Some sources could not be scanned:")
+        print("\nWARNING: These sources could not be scanned:")
         for source in failed_sources:
-            print("-", source)
+            print(f"- {source}")
 
     if not news:
+        print("\nNo confirmed news published today.")
         if failed_sources:
-            print("\nScan incomplete. News availability cannot be confirmed.")
-        else:
-            print("\nNo news published today.")
+            print("Scan incomplete: failed sources mean availability is unconfirmed.")
         return
 
     priority = {
         "POTENTIALLY POSITIVE": 0,
         "MIXED": 1,
         "POTENTIALLY NEGATIVE": 2,
-        "NEEDS REVIEW": 3
+        "NEEDS REVIEW": 3,
     }
+    news.sort(key=lambda item: priority.get(item["category"], 4))
 
-    news.sort(
-        key=lambda item: priority.get(
-            item["category"], 4
-        )
-    )
+    for index, item in enumerate(news, 1):
+        print("\n" + "-" * 65)
+        print(f"{index}. [{item['source']}] {item['title']}")
+        print(f"Publication date: {item['date']}")
+        print(f"Classification: {item['category']}")
+        print("\nNews content:")
+        print(item["content"])
+        # URL retained in the data for traceability, but intentionally not printed.
 
-    for item in news:
-
-        print("\n--------------------------------")
-        print("Source:", item["source"])
-        print("Title:", item["title"])
-        print("Publication Date:", item["date"])
-        print("Classification:", item["category"])
-        print("Link:", item["url"])
-
-    if failed_sources:
-        print("\nFailed sources:")
-        for source_name in failed_sources:
-            print(f"- {source_name}")
-
-    print("\nEnd of report.")
-    print("Classification is preliminary.")
-    print("Always verify the original disclosure.")
+    print("\n" + "=" * 65)
+    print("End of report.")
+    print("Classification is preliminary; verify important disclosures at source.")
 
 
 if __name__ == "__main__":
