@@ -6,6 +6,11 @@ from urllib.parse import urljoin, urlparse
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
+
 # EGX Smart Trader - Daily News Scanner
 # Keeps only items with a publication date matching today's Cairo date.
 
@@ -47,6 +52,37 @@ DATE_TEXT_RE = re.compile(
     r"(?<!\d)(20\d{2}[-/]\d{1,2}[-/]\d{1,2}|"
     r"\d{1,2}[-/.]\d{1,2}[-/.]20\d{2})(?!\d)"
 )
+
+
+def fetch_rendered_page(url):
+    """
+    EGX renders its news cards in the browser after the initial HTML response.
+    Use Playwright for EGX only; FRA continues using the existing requests flow.
+    """
+    if sync_playwright is None:
+        print("EGX ERROR: Playwright is not installed. Install it and Chromium in the workflow.")
+        return None
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
+            page = browser.new_page(locale="ar-EG", timezone_id="Africa/Cairo")
+            page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            # Give the site's client-side news cards time to render.
+            page.wait_for_timeout(7000)
+            page.wait_for_function(
+                """() => {
+                    const t = document.body ? document.body.innerText : "";
+                    return t.length > 500 && !t.includes("جاري تحميل الأخبار...");
+                }""",
+                timeout=30000,
+            )
+            html = page.content()
+            browser.close()
+            return html
+    except Exception as exc:
+        print(f"EGX browser error: {exc}")
+        return None
 
 
 def fetch_page(url):
@@ -269,7 +305,12 @@ def collect_candidates(source_name, source_url, soup):
 
 
 def scan_source(source_name, source_url):
-    html = fetch_page(source_url)
+    # EGX requires browser rendering; FRA keeps its existing requests-based method.
+    if source_name == "EGX":
+        html = fetch_rendered_page(source_url)
+    else:
+        html = fetch_page(source_url)
+
     if not html:
         print(f"WARNING: Could not fetch {source_name}")
         return None
@@ -279,18 +320,24 @@ def scan_source(source_name, source_url):
     today = datetime.now(CAIRO).date()
     results = []
 
+    print(f"DEBUG: {source_name} candidate cards found: {len(candidates)}")
+
     for item in candidates:
-        article_html = fetch_page(item["url"])
+        if source_name == "EGX":
+            article_html = fetch_rendered_page(item["url"])
+        else:
+            article_html = fetch_page(item["url"])
+
         article_soup = (
             BeautifulSoup(article_html, "html.parser") if article_html else None
         )
 
         article_date = extract_date_from_soup(article_soup) if article_soup else None
-        publish_date = article_date or item["card_date"]
+        publish_date = item["card_date"] or article_date
 
         print(
             f"DEBUG: {source_name} | {item['title'][:90]} | "
-            f"article_date={article_date} | card_date={item['card_date']}"
+            f"card_date={item['card_date']} | article_date={article_date}"
         )
 
         # Strict same-day filter. Unknown dates are excluded.
@@ -299,8 +346,7 @@ def scan_source(source_name, source_url):
 
         article_text = extract_article_text(article_soup) if article_soup else ""
         if not article_text:
-            # Keep the item only if the listing itself has a meaningful summary.
-            article_text = item["title"]
+            continue
 
         results.append({
             "source": source_name,
