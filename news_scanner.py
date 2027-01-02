@@ -221,7 +221,162 @@ def get_publish_date(article_url):
         result = find_dates(data)
         if result:
             return result
+def scan_egx_playwright(url):
+    results = []
+    seen = set()
+    target_date = "31 ديسمبر 2026"
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page()
+
+        try:
+            connected = False
+
+            for attempt in range(1, 4):
+                try:
+                    print(f"EGX connection attempt {attempt}/3")
+
+                    page.goto(
+                        url,
+                        wait_until="domcontentloaded",
+                        timeout=60000
+                    )
+
+                    page.wait_for_timeout(8000)
+                    connected = True
+                    print("EGX CONNECTED SUCCESSFULLY")
+                    break
+
+                except Exception as e:
+                    print(f"EGX attempt {attempt} failed: {e}")
+                    time.sleep(5)
+
+            if not connected:
+                raise Exception("EGX connection failed after 3 attempts")
+
+            page_number = 1
+
+            while True:
+                buttons = page.get_by_text(
+                    "عرض التفاصيل",
+                    exact=True
+                )
+
+                total = buttons.count()
+                print(
+                    f"EGX PAGE {page_number}: "
+                    f"{total} news items"
+                )
+
+                for i in range(total):
+                    buttons = page.get_by_text(
+                        "عرض التفاصيل",
+                        exact=True
+                    )
+
+                    buttons.nth(i).click()
+                    page.wait_for_timeout(500)
+
+                    dialog = page.locator('[role="dialog"]')
+
+                    if dialog.count() == 0:
+                        continue
+
+                    details = dialog.inner_text()
+                    lines = [
+                        line.strip()
+                        for line in details.splitlines()
+                        if line.strip()
+                    ]
+
+                    if target_date not in details:
+                        page.keyboard.press("Escape")
+                        page.wait_for_timeout(200)
+                        continue
+
+                    title = ""
+                    for line in lines:
+                        if line != "تفاصيل الخبر":
+                            title = line
+                            break
+
+                    if not title:
+                        page.keyboard.press("Escape")
+                        continue
+
+                    code = ""
+                    company = ""
+                    attachment = ""
+                    announcement = ""
+
+                    for i_line, line in enumerate(lines):
+                        if line == "الكود" and i_line + 1 < len(lines):
+                            code = lines[i_line + 1]
+
+                        if line.startswith("اسم الشركة"):
+                            company = line.split(":", 1)[-1].strip()
+
+                        if line.startswith("مضمون الإعلان") or line.startswith("مضمون الاعلان"):
+                            announcement = " ".join(lines[i_line + 1:])
+
+                    pdf_links = dialog.locator("a[href]")
+                    for j in range(pdf_links.count()):
+                        href = pdf_links.nth(j).get_attribute("href")
+                        if href and ".pdf" in href.lower():
+                            attachment = urljoin(url, href)
+                            break
+
+                    unique_key = (title, code, target_date)
+
+                    if unique_key not in seen:
+                        seen.add(unique_key)
+
+                        results.append({
+                            "source": "EGX",
+                            "title": title,
+                            "url": attachment or url,
+                            "category": classify_news(
+                                title + " " + announcement
+                            ),
+                            "date": "2026-12-31",
+                            "code": code,
+                            "company": company,
+                            "details": announcement,
+                            "attachment": attachment
+                        })
+
+                    page.keyboard.press("Escape")
+                    page.wait_for_timeout(200)
+
+                next_button = page.get_by_role(
+                    "button",
+                    name="التالي"
+                )
+
+                if next_button.count() == 0:
+                    break
+
+                if next_button.is_disabled():
+                    break
+
+                next_button.click()
+                page.wait_for_timeout(1000)
+                page_number += 1
+
+            print("EGX TOTAL FOUND:", len(results))
+
+        finally:
+            browser.close()
+
+    return results
+
+
 def scan_source(source_name, url):
+    if source_name == "EGX":
+        return scan_egx_playwright(url)
+
+    # FRA: keep the original requests/BeautifulSoup method
     html = fetch_page(url)
 
     if not html:
@@ -248,7 +403,6 @@ def scan_source(source_name, url):
     seen_urls = set()
 
     for link in soup.find_all("a", href=True):
-
         title = " ".join(
             link.get_text(" ", strip=True).split()
         )
@@ -275,73 +429,59 @@ def scan_source(source_name, url):
         publish_date = get_publish_date(article_url)
         print("DEBUG:", title, publish_date)
 
-        if publish_date is None:
+        if publish_date is None or publish_date != today:
             continue
-
-        if publish_date != today:
-            continue
-
-        category = classify_news(title)
 
         results.append({
             "source": source_name,
             "title": title,
             "url": article_url,
-            "category": category,
+            "category": classify_news(title),
             "date": publish_date.strftime("%Y-%m-%d")
         })
 
     return results
+
+
 def scan_news():
     all_news = []
     failed_sources = []
 
     for source_name, url in SOURCES.items():
-
         print(f"Scanning {source_name}...")
 
-        news = scan_source(source_name, url)
+        try:
+            news = scan_source(source_name, url)
 
-        if news is None:
+            if news is None:
+                failed_sources.append(source_name)
+                continue
+
+            all_news.extend(news)
+            print(f"Found {len(news)} items")
+
+        except Exception as e:
+            print(f"ERROR scanning {source_name}: {e}")
             failed_sources.append(source_name)
-            print(f"FAILED: {source_name}")
-            continue
-
-        all_news.extend(news)
-
-        print(f"Found {len(news)} items")
 
     return all_news, failed_sources
 
-def print_report(news, failed_sources=None):
 
-    now = datetime.now(
-        ZoneInfo("Africa/Cairo")
-    )
+def print_report(news, failed_sources=None):
+    now = datetime.now(ZoneInfo("Africa/Cairo"))
 
     print("\n" + "=" * 55)
     print("EGX SMART TRADER - DAILY NEWS REPORT")
     print(now.strftime("%Y-%m-%d %H:%M"))
     print("=" * 55)
 
-    if not news:
-        print("No news published today.")
-
     if failed_sources:
         print("\nFailed sources:")
-        for source_name in failed_sources:
-            print(f"- {source_name}")
-
-    if failed_sources:
-        print("\nWARNING: Some sources could not be scanned:")
         for source in failed_sources:
             print("-", source)
 
     if not news:
-        if failed_sources:
-            print("\nScan incomplete. News availability cannot be confirmed.")
-        else:
-            print("\nNo news published today.")
+        print("\nNo news found.")
         return
 
     priority = {
@@ -352,90 +492,25 @@ def print_report(news, failed_sources=None):
     }
 
     news.sort(
-        key=lambda item: priority.get(
-            item["category"], 4
-        )
+        key=lambda item: priority.get(item["category"], 4)
     )
 
     for item in news:
-
         print("\n--------------------------------")
         print("Source:", item["source"])
         print("Title:", item["title"])
+        print("Company:", item.get("company", ""))
+        print("Code:", item.get("code", ""))
         print("Publication Date:", item["date"])
         print("Classification:", item["category"])
+        print("Details:", item.get("details", ""))
+        print("Attachment:", item.get("attachment", ""))
         print("Link:", item["url"])
-
-    if failed_sources:
-        print("\nFailed sources:")
-        for source_name in failed_sources:
-            print(f"- {source_name}")
 
     print("\nEnd of report.")
     print("Classification is preliminary.")
     print("Always verify the original disclosure.")
-def test_egx_browser():
-    url = "https://beta.egx.com.eg/ar/media-center"
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        page = browser.new_page()
-
-        try:
-            page.goto(url, wait_until="domcontentloaded", timeout=60000)
-            page.wait_for_timeout(8000)
-
-            print("\nPAGE TEXT:")
-            print(page.locator("body").inner_text()[:12000])
-            print("\nEGX PAGE TITLE:", page.title())
-            print("FINAL URL:", page.url)
-
-            links = page.locator("a").all()
-
-            print("\nVISIBLE LINKS:")
-
-            count = 0
-            for link in links:
-                title = link.inner_text().strip()
-                href = link.get_attribute("href")
-
-                if title and href:
-                    print(title[:150], "=>", href)
-                    count += 1
-
-                if count >= 50:
-                    break
-
-            print("\nTOTAL LINKS DISPLAYED:", count)
-            print("\nNEWS DETAILS BUTTONS:")
-
-            buttons = page.get_by_text("عرض التفاصيل", exact=True)
-            print("TOTAL DETAILS BUTTONS:", buttons.count())
-
-            for i in range(min(buttons.count(), 10)):
-                item = buttons.nth(i)
-
-                print("\nITEM", i + 1)
-
-                item.click()
-                page.wait_for_timeout(1500)
-
-                print("URL AFTER CLICK:", page.url)
-                print("PAGE TEXT AFTER CLICK:")
-                print(page.locator("body").inner_text()[-4000:])
-
-                print("DIALOGS:", page.locator('[role="dialog"]').count())
-
-                page.keyboard.press("Escape")
-                page.wait_for_timeout(500)
-
-                print("ITEM HTML:")
-                print(item.locator("xpath=..").evaluate(
-                    "(el) => el.outerHTML"
-                )[:2000])
-
-        finally:
-            browser.close()
 
 if __name__ == "__main__":
     news, failed_sources = scan_news()
