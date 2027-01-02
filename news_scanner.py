@@ -99,62 +99,114 @@ def classify_news(title):
 
     return "NEEDS REVIEW"
 def get_publish_date(article_url):
+    import json
+    import re
+
     html = fetch_page(article_url)
-
-
     if not html:
         return None
 
     soup = BeautifulSoup(html, "html.parser")
 
-    meta_tags = [
-        {"property": "article:published_time"},
-        {"name": "datePublished"},
-        {"itemprop": "datePublished"},
-        {"name": "pubdate"},
-        {"name": "publishdate"},
+    def parse_date(value):
+        if not value:
+            return None
+
+        value = str(value).strip()
+
+        try:
+            published = datetime.fromisoformat(
+                value.replace("Z", "+00:00")
+            )
+
+            if published.tzinfo:
+                published = published.astimezone(
+                    ZoneInfo("Africa/Cairo")
+                )
+
+            return published.date()
+
+        except ValueError:
+            pass
+
+        formats = [
+            "%Y-%m-%d",
+            "%Y-%m-%d %H:%M:%S",
+            "%d/%m/%Y",
+            "%d-%m-%Y",
+            "%Y/%m/%d",
+            "%d.%m.%Y",
+        ]
+
+        for fmt in formats:
+            try:
+                return datetime.strptime(
+                    value[:19], fmt
+                ).date()
+            except ValueError:
+                continue
+
+        return None
+
+    # 1. Check common metadata
+    meta_names = [
+        "article:published_time",
+        "datePublished",
+        "date",
+        "pubdate",
+        "publishdate",
+        "DC.date",
+        "DC.date.issued",
     ]
 
-    for attrs in meta_tags:
-        tag = soup.find("meta", attrs=attrs)
+    for name in meta_names:
+        tag = (
+            soup.find("meta", property=name)
+            or soup.find("meta", attrs={"name": name})
+            or soup.find("meta", itemprop=name)
+        )
 
-        if tag and tag.get("content"):
-            try:
-                date_value = tag["content"].strip()
-                published = datetime.fromisoformat(
-                    date_value.replace("Z", "+00:00")
-                )
+        if tag:
+            result = parse_date(tag.get("content"))
+            if result:
+                return result
 
-                if published.tzinfo:
-                    published = published.astimezone(
-                        ZoneInfo("Africa/Cairo")
-                    )
+    # 2. Check JSON-LD structured data
+    for script in soup.find_all(
+        "script", type="application/ld+json"
+    ):
+        try:
+            data = json.loads(script.string or script.get_text())
+        except (ValueError, TypeError):
+            continue
 
-                return published.date()
+        def find_dates(obj):
+            if isinstance(obj, dict):
+                for key in [
+                    "datePublished",
+                    "dateCreated",
+                    "uploadDate",
+                ]:
+                    result = parse_date(obj.get(key))
+                    if result:
+                        return result
 
-            except ValueError:
-                continue
+                for value in obj.values():
+                    result = find_dates(value)
+                    if result:
+                        return result
 
-    for tag in soup.find_all("time"):
-        date_value = tag.get("datetime")
+            elif isinstance(obj, list):
+                for item in obj:
+                    result = find_dates(item)
+                    if result:
+                        return result
 
-        if date_value:
-            try:
-                published = datetime.fromisoformat(
-                    date_value.replace("Z", "+00:00")
-                )
+            return None
 
-                if published.tzinfo:
-                    published = published.astimezone(
-                        ZoneInfo("Africa/Cairo")
-                    )
-
-                return published.date()
-
-            except ValueError:
-                continue
-
-    return None
+        result = find_dates(data)
+        if result:
+            return result
 def scan_source(source_name, url):
     html = fetch_page(url)
 
