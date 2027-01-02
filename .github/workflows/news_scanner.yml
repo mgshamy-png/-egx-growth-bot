@@ -1,10 +1,12 @@
-name: EGX News Scanner
+name: EGX Smart Trader Telegram Report
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "0 17,18 * * *"
 
 jobs:
-  scan-news:
+  daily-report:
     runs-on: ubuntu-latest
 
     steps:
@@ -19,7 +21,19 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests beautifulsoup4 playwright
+          pip install -r requirements.txt
+          pip install requests beautifulsoup4 playwright pandas yfinance websocket-client
           python -m playwright install --with-deps chromium
-      - name: Run EGX News Scanner
-        run: python news_scanner.py
+
+      - name: Run Telegram report
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          CAIRO_HOUR=$(TZ=Africa/Cairo date +%H)
+
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || [ "$CAIRO_HOUR" = "20" ]; then
+            python telegram_bot.py
+          else
+            echo "Not 8 PM Cairo. Skipping."
+          fi
