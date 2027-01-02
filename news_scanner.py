@@ -224,7 +224,25 @@ def get_publish_date(article_url):
 def scan_egx_playwright(url):
     results = []
     seen = set()
-    target_date = "31 ديسمبر 2026"
+    now = datetime.now(ZoneInfo("Africa/Cairo"))
+
+    arabic_months = {
+        1: "يناير",
+        2: "فبراير",
+        3: "مارس",
+        4: "أبريل",
+        5: "مايو",
+        6: "يونيو",
+        7: "يوليو",
+        8: "أغسطس",
+        9: "سبتمبر",
+        10: "أكتوبر",
+        11: "نوفمبر",
+        12: "ديسمبر"
+    }
+
+    target_date = f"{now.day} {arabic_months[now.month]} {now.year}"
+    report_date = now.strftime("%Y-%m-%d")
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -339,7 +357,7 @@ def scan_egx_playwright(url):
                             "category": classify_news(
                                 title + " " + announcement
                             ),
-                            "date": "2026-12-31",
+                            "date": report_date,
                             "code": code,
                             "company": company,
                             "details": announcement,
@@ -386,7 +404,7 @@ def scan_source(source_name, url):
     soup = BeautifulSoup(html, "html.parser")
     results = []
 
-    today = datetime(2026, 12, 31).date()
+    today = datetime.now(ZoneInfo("Africa/Cairo")).date()
 
     excluded_words = [
         "بوابة التشريعات",
